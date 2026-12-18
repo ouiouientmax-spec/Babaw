@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MonSuiviSport">
+  <title>MonSuiviSport</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0; padding: env(safe-area-inset-top) 16px 40px 16px;
+      background: var(--bg); color: var(--text);
+    }
+    h1 { font-size: 24px; text-align: center; margin: 16px 0; color: var(--accent); }
+    .card {
+      background: var(--card); border-radius: 14px; padding: 16px;
+      margin-bottom: 16px; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+    }
+    input, button {
+      border: none; border-radius: 10px; padding: 12px; font-size: 16px;
+    }
+    input { background: #0f172a; color: var(--text); width: 100%; border: 1px solid #334155; }
+    button { background: var(--accent); color: #0f172a; font-weight: 700; cursor: pointer; }
+    button:active { opacity: 0.8; }
+    .btn-sm { padding: 8px 12px; font-size: 14px; }
+    .btn-danger { background: var(--danger); color: white; }
+    .btn-success { background: var(--success); color: #052e16; }
+    .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    .exo-header { display: flex; justify-content: space-between; align-items: center; }
+    .exo-title { font-size: 18px; font-weight: 700; }
+    .timer-box {
+      background: #0f172a; border-radius: 10px; padding: 10px; margin: 12px 0;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .timer-display { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--accent); }
+    .serie-item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #0f172a; padding: 10px 12px; border-radius: 8px; margin-top: 6px; font-size: 15px;
+    }
+    .modal {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8);
+      justify-content: center; align-items: center; padding: 20px; z-index: 100;
+    }
+    .modal-content {
+      background: var(--card); padding: 20px; border-radius: 16px; width: 100%; max-width: 360px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🏋️ MonSuiviSport</h1>
+
+  <!-- Formulaire d'ajout d'exercice -->
+  <div class="card">
+    <input type="text" id="exoName" placeholder="Nom de l'exercice (ex: Développé couché)">
+    <div class="row">
+      <input type="number" id="exoRest" placeholder="Repos (sec)" value="90" inputmode="numeric">
+      <button onclick="addExercise()" style="white-space: nowrap;">+ Ajouter</button>
+    </div>
+  </div>
+
+  <!-- Liste des exercices -->
+  <div id="exercisesList"></div>
+
+  <!-- Fenêtre modale à la fin du chrono -->
+  <div class="modal" id="endTimerModal">
+    <div class="modal-content">
+      <h3 style="margin-top:0;">⏱️ Temps écoulé !</h3>
+      <p id="modalExoTitle" style="color:var(--muted); margin-bottom:12px;"></p>
+      <div class="row">
+        <input type="number" id="modalWeight" placeholder="Poids (kg)" inputmode="decimal">
+        <input type="number" id="modalReps" placeholder="Répétitions" inputmode="numeric">
+      </div>
+      <div class="row" style="margin-top:16px;">
+        <button class="btn-danger" style="flex:1;" onclick="closeModal()">Annuler</button>
+        <button class="btn-success" style="flex:2;" onclick="saveModalSerie()">Enregistrer la série</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let exercises = JSON.parse(localStorage.getItem('sport_app_v1')) || [];
+  let timers = {};
+  let activeModalExoId = null;
+  let audioCtx = null;
+
+  function unlockAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function save() {
+    localStorage.setItem('sport_app_v1', JSON.stringify(exercises));
+  }
+
+  function addExercise() {
+    const nameInput = document.getElementById('exoName');
+    const restInput = document.getElementById('exoRest');
+    const name = nameInput.value.trim();
+    const rest = parseInt(restInput.value) || 60;
+    if (!name) return;
+
+    exercises.push({ id: Date.now(), name, rest, series: [] });
+    nameInput.value = '';
+    save();
+    render();
+  }
+
+  function deleteExercise(id) {
+    if (!confirm('Supprimer cet exercice ?')) return;
+    clearInterval(timers[id]?.interval);
+    exercises = exercises.filter(e => e.id !== id);
+    save();
+    render();
+  }
+
+  function addSerie(exoId, weight, reps) {
+    const exo = exercises.find(e => e.id === exoId);
+    if (!exo) return;
+    exo.series.push({
+      id: Date.now(),
+      weight: parseFloat(weight) || 0,
+      reps: parseInt(reps) || 0
+    });
+    save();
+    render();
+  }
+
+  function addManualSerie(exoId) {
+    const w = document.getElementById(`w-${exoId}`).value;
+    const r = document.getElementById(`r-${exoId}`).value;
+    if (!r) return alert('Indiquez le nombre de répétitions.');
+    addSerie(exoId, w, r);
+  }
+
+  function deleteSerie(exoId, serieId) {
+    const exo = exercises.find(e => e.id === exoId);
+    if (!exo) return;
+    exo.series = exo.series.filter(s => s.id !== serieId);
+    save();
+    render();
+  }
+
+  function formatTime(sec) {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = (sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function toggleTimer(exoId) {
+    unlockAudio();
+    const exo = exercises.find(e => e.id === exoId);
+    if (!exo) return;
+
+    if (!timers[exoId]) {
+      timers[exoId] = { remaining: exo.rest, running: false, interval: null };
+    }
+
+    const t = timers[exoId];
+    if (t.running) {
+      clearInterval(t.interval);
+      t.running = false;
+    } else {
+      if (t.remaining <= 0) t.remaining = exo.rest;
+      t.running = true;
+      t.interval = setInterval(() => {
+        t.remaining--;
+        updateTimerUI(exoId);
+        if (t.remaining <= 0) {
+          clearInterval(t.interval);
+          t.running = false;
+          t.remaining = exo.rest;
+          updateTimerUI(exoId);
+          triggerTimerEnd(exo);
+        }
+      }, 1000);
+    }
+    updateTimerUI(exoId);
+  }
+
+  function resetTimer(exoId) {
+    const exo = exercises.find(e => e.id === exoId);
+    if (!exo) return;
+    if (timers[exoId]) clearInterval(timers[exoId].interval);
+    timers[exoId] = { remaining: exo.rest, running: false, interval: null };
+    updateTimerUI(exoId);
+  }
+
+  function updateTimerUI(exoId) {
+    const display = document.getElementById(`timer-${exoId}`);
+    const btn = document.getElementById(`btn-timer-${exoId}`);
+    if (!display || !btn) return;
+    const t = timers[exoId];
+    display.textContent = formatTime(t.remaining);
+    btn.textContent = t.running ? 'Pause' : 'Démarrer';
+  }
+
+  function triggerTimerEnd(exo) {
+    // Vibration (si supportée) et bip sonore simple
+    if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+    try {
+      if (audioCtx) {
+        const osc = audioCtx.createOscillator();
+        osc.connect(audioCtx.destination);
+        osc.frequency.value = 880;
+        osc.start();
+        setTimeout(() => osc.stop(), 300);
+      }
+    } catch (e) {}
+
+    activeModalExoId = exo.id;
+    document.getElementById('modalExoTitle').textContent = exo.name;
+    // Pré-remplir avec le dernier poids utilisé
+    const lastSerie = exo.series[exo.series.length - 1];
+    document.getElementById('modalWeight').value = lastSerie ? lastSerie.weight : '';
+    document.getElementById('modalReps').value = '';
+    document.getElementById('endTimerModal').style.display = 'flex';
+  }
+
+  function closeModal() {
+    document.getElementById('endTimerModal').style.display = 'none';
+    activeModalExoId = null;
+  }
+
+  function saveModalSerie() {
+    const w = document.getElementById('modalWeight').value;
+    const r = document.getElementById('modalReps').value;
+    if (!r) return alert('Entrez le nombre de répétitions.');
+    addSerie(activeModalExoId, w, r);
+    closeModal();
+  }
+
+  function render() {
+    const container = document.getElementById('exercisesList');
+    container.innerHTML = '';
+
+    exercises.forEach(exo => {
+      if (!timers[exo.id]) {
+        timers[exo.id] = { remaining: exo.rest, running: false, interval: null };
+      }
+      const t = timers[exo.id];
+
+      const seriesHTML = exo.series.map((s, idx) => `
+        <div class="serie-item">
+          <span><strong>Série ${idx + 1}</strong> : ${s.weight} kg × ${s.reps} reps</span>
+          <button class="btn-sm btn-danger" onclick="deleteSerie(${exo.id}, ${s.id})">✕</button>
+        </div>
+      `).join('');
+
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="exo-header">
+          <span class="exo-title">${exo.name}</span>
+          <button class="btn-sm btn-danger" onclick="deleteExercise(${exo.id})">Supprimer</button>
+        </div>
+
+        <div class="timer-box">
+          <span class="timer-display" id="timer-${exo.id}">${formatTime(t.remaining)}</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn-sm" id="btn-timer-${exo.id}" onclick="toggleTimer(${exo.id})">${t.running ? 'Pause' : 'Démarrer'}</button>
+            <button class="btn-sm" style="background:#334155; color:white;" onclick="resetTimer(${exo.id})">↺</button>
+          </div>
+        </div>
+
+        <div>${seriesHTML}</div>
+
+        <div class="row" style="margin-top:12px;">
+          <input type="number" id="w-${exo.id}" placeholder="Poids (kg)" inputmode="decimal">
+          <input type="number" id="r-${exo.id}" placeholder="Reps" inputmode="numeric">
+          <button class="btn-sm btn-success" onclick="addManualSerie(${exo.id})">+ Série</button>
+        </div>
+      `;
+
+      container.appendChild(card);
+    });
+  }
+
+  render();
+</script>
+</body>
+</html>
